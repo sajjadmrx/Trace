@@ -76,6 +76,8 @@ fn load_log(path: &std::path::Path) -> std::io::Result<Vec<Entry>> {
     Ok(events)
 }
 pub struct Desk {
+    inspector: requests::Inspector,
+    last_flow: std::time::Instant,
     cursor: usize,
     replay: bool,
 
@@ -152,6 +154,8 @@ impl Desk {
             }
         };
         Self {
+            inspector: Default::default(),
+            last_flow: std::time::Instant::now(),
             rx,
             fast,
             _trace: trace.ok(),
@@ -288,6 +292,15 @@ impl Desk {
                         && let Some(path) = native::choose_log(self.tray.window(), &directory())
                     {
                         self.replay_file(&path);
+                    }
+                    if ui
+                        .button(RichText::new("Requests").color(CYAN))
+                        .on_hover_text(
+                            "Inspect HTTP requests and responses from HAR or a live HTTP log",
+                        )
+                        .clicked()
+                    {
+                        self.inspector.open = true;
                     }
                     if ui.button("Test alert").clicked() {
                         self.message = if self.tray.alert(
@@ -774,6 +787,12 @@ impl eframe::App for Desk {
         {
             self.replay_file(&path);
         }
+        if self.last_flow.elapsed() >= Duration::from_secs(1) {
+            for event in tracing::drain() {
+                self.ingest(event);
+            }
+            self.last_flow = std::time::Instant::now();
+        }
         self.top(ctx);
         self.sidebar(ctx);
         CentralPanel::default().show(ctx, |ui| {
@@ -882,6 +901,7 @@ impl eframe::App for Desk {
                 self.details = Some(e);
             }
         });
+        self.inspector.show(ctx, self.tray.window());
         if let Some(e) = self.details.clone() {
             let mut open = true;
             Window::new("Event details")
@@ -905,6 +925,10 @@ impl eframe::App for Desk {
                         e.target,
                         e.detail
                     );
+                    if e.kind=="Network"{
+                     ui.colored_label(DIM,"Windows reports endpoints and transfer sizes. For HTTP bodies, open a HAR capture or follow an HTTP log.");
+                     if ui.button("Inspect requests").clicked(){self.inspector.open=true;self.details=None;}
+                    }
                     if ui.button("Copy details").clicked() {
                         ctx.copy_text(info.clone());
                     }

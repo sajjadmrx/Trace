@@ -6,11 +6,45 @@ use ferrisetw::{
 };
 use std::{
     net::IpAddr,
+    net::SocketAddr,
     sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed},
+    sync::{LazyLock, Mutex},
 };
 pub static SELECTED: AtomicU32 = AtomicU32::new(0);
 pub static DROPPED: AtomicU64 = AtomicU64::new(0);
 
+#[derive(Debug, Copy, Clone, Hash, Eq, PartialEq)]
+struct Flow {
+    pid: u32,
+    protocol: &'static str,
+    local: SocketAddr,
+    remote: SocketAddr,
+}
+type Counters = HashMap<Flow, [u64; 2]>;
+static FLOWS: LazyLock<Mutex<Counters>> = LazyLock::new(Mutex::default);
+fn transfer(id: u16, pid: u32, src: SocketAddr, dst: SocketAddr, size: u32, counts: &mut Counters) {
+    let incoming = matches!(id, 11 | 27 | 43 | 59);
+    let (local, remote) = if incoming { (dst, src) } else { (src, dst) };
+    let flow = Flow {
+        pid,
+        protocol: if id < 42 { "TCP" } else { "UDP" },
+        local,
+        remote,
+    };
+    if counts.len() >= 4096 && !counts.contains_key(&flow) {
+        DROPPED.fetch_add(1, Relaxed);
+        return;
+    }
+    counts.entry(flow).or_default()[usize::from(incoming)] += u64::from(size);
+}
+pub fn drain() -> Vec<Entry> {
+    let batch = std::mem::take(&mut *FLOWS.lock().unwrap());
+    batch.into_iter().map(|(flow,[sent,received])|{
+ let mut e=Entry::new("Network","",flow.pid,&format!("{} transfer",flow.protocol),flow.remote.to_string(),"Observed");
+ e.detail=format!("Local: {}\nRemote: {}\nSent: {} bytes\nReceived: {} bytes\n\nETW transfer totals for this sampling interval. No HTTP body is available from these events.",flow.local,flow.remote,sent,received);
+ e
+ }).collect()
+}
 pub fn start(tx: mpsc::SyncSender<Entry>) -> Result<UserTrace, String> {
     let mut trace = UserTrace::new().named(format!("TraceDesk-{}", std::process::id()));
     for (kind, guid, flags) in [
@@ -38,7 +72,10 @@ pub fn start(tx: mpsc::SyncSender<Entry>) -> Result<UserTrace, String> {
                     paths.clear();
                     last_pid = selected;
                 }
-                if kind == "Network" && !matches!(id, 12 | 15 | 28 | 31 | 42 | 43 | 58 | 59) {
+                if kind == "Network"
+                    && !(matches!(id, 12 | 15 | 28 | 31 | 42 | 43 | 58 | 59)
+                        || (selected != 0 && matches!(id, 10 | 11 | 26 | 27)))
+                {
                     return;
                 }
                 let Ok(schema) = schemas.event_schema(r) else {
@@ -62,25 +99,40 @@ pub fn start(tx: mpsc::SyncSender<Entry>) -> Result<UserTrace, String> {
                     "Network" => {
                         let Some(owner) = num("PID") else { return };
                         pid = owner;
-                        let (op, addr, port) = match id {
-                            12 | 28 => ("TCP connect", "daddr", "dport"),
-                            15 | 31 => ("TCP accept", "saddr", "sport"),
-                            42 | 58 => ("UDP sent", "daddr", "dport"),
-                            _ => ("UDP received", "saddr", "sport"),
+                        if pid == std::process::id() {
+                            return;
+                        }
+                        let tcp_data = matches!(id, 10 | 11 | 26 | 27);
+                        if tcp_data && pid != selected {
+                            return;
+                        }
+                        let endpoint = |name: &str, port: &str| -> Option<SocketAddr> {
+                            let ip = p.try_parse::<IpAddr>(name).ok()?;
+                            let port = p.try_parse::<u16>(port).ok()?;
+                            Some(SocketAddr::new(ip, u16::from_be(port)))
                         };
-                        let (Ok(ip), Ok(port)) =
-                            (p.try_parse::<IpAddr>(addr), p.try_parse::<u16>(port))
+                        let (Some(src), Some(dst)) =
+                            (endpoint("saddr", "sport"), endpoint("daddr", "dport"))
                         else {
                             return;
                         };
+                        if (tcp_data || id >= 42) && pid == selected && selected != 0 {
+                            if let Some(size) = num("size") {
+                                transfer(id, pid, src, dst, size, &mut FLOWS.lock().unwrap());
+                            }
+                            return;
+                        }
+                        let (op, remote) = match id {
+                            12 | 28 => ("TCP connect", dst),
+                            15 | 31 => ("TCP accept", src),
+                            42 | 58 => ("UDP sent", dst),
+                            _ => ("UDP received", src),
+                        };
                         detail = format!(
-                            "ETW network event {id}\nSize: {} B",
+                            "ETW event {id}\nSource: {src}\nDestination: {dst}\nSize: {} bytes",
                             num("size").unwrap_or_default()
                         );
-                        (
-                            op,
-                            std::net::SocketAddr::new(ip, u16::from_be(port)).to_string(),
-                        )
+                        (op, remote.to_string())
                     }
                     "Registry" => {
                         let op = match id {
@@ -175,4 +227,20 @@ pub fn start(tx: mpsc::SyncSender<Entry>) -> Result<UserTrace, String> {
         trace = trace.enable(provider);
     }
     trace.start_and_process().map_err(|err| format!("{err:?}"))
+}
+
+#[test]
+fn directions_share_the_same_flow() {
+    let a = "127.0.0.1:1234".parse().unwrap();
+    let b = "192.0.2.1:443".parse().unwrap();
+    let mut data = Counters::new();
+    transfer(10, 12, a, b, 100, &mut data);
+    transfer(11, 12, b, a, 440, &mut data);
+    transfer(10, 12, a, b, 23, &mut data);
+    assert_eq!(data.len(), 1);
+    assert_eq!(data.values().next(), Some(&[123, 440]));
+    transfer(42, 12, a, b, 77, &mut data);
+    transfer(43, 12, b, a, 22, &mut data);
+    assert_eq!(data.len(), 2);
+    assert!(data.values().any(|v| *v == [77, 22]));
 }

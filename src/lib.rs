@@ -8,6 +8,7 @@ use std::{
 };
 mod firewall;
 mod native;
+mod requests;
 mod tracing;
 mod ui;
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]

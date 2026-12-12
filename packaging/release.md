@@ -1,3 +1,7 @@
+**HTTP request inspector**
+
+Open Requests to compare sent and received content in JSON, text, headers, form and hex views. Import a HAR or follow an application-provided HTTP JSONL log. Native network events report transfer sizes for the selected process when ETW is available. HTTP bodies require an application capture.
+
 **Windows x64 installer and automatic elevation**
 
 * **Trace.msi** installs Trace in Program Files and adds an all-users Start menu shortcut.

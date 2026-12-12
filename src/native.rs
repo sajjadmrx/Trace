@@ -364,11 +364,14 @@ fn loopback_owner() {
     )));
 }
 pub fn choose_log(hwnd: isize, dir: &std::path::Path) -> Option<std::path::PathBuf> {
+    choose_file(hwnd, dir, "Trace logs (*.jsonl)\0*.jsonl\0\0")
+}
+pub fn choose_file(hwnd: isize, dir: &std::path::Path, filter: &str) -> Option<std::path::PathBuf> {
     use std::os::windows::ffi::{OsStrExt, OsStringExt};
     use windows_sys::Win32::UI::Controls::Dialogs::*;
     let mut path = vec![0u16; 32768];
     let initial: Vec<_> = dir.as_os_str().encode_wide().chain([0]).collect();
-    let filter: Vec<_> = "Trace logs (*.jsonl)\0*.jsonl\0\0".encode_utf16().collect();
+    let filter: Vec<_> = filter.encode_utf16().collect();
     let mut dialog = OPENFILENAMEW {
         lStructSize: size_of::<OPENFILENAMEW>() as u32,
         hwndOwner: hwnd as _,

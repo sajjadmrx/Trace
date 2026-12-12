@@ -39,6 +39,20 @@ Run Trace.exe on 64-bit Windows. It starts in the Firewall view. Leave the app o
 - DNS answers are independent observations. Apps using private DNS may bypass Windows DNS events. No HTTPS decryption or request body capture. A firewall event without a PID matches by executable name only, including other instances.
 - Selecting a different process resets the event category. Search the log for an app that already exited. Use Pause view to inspect a snapshot. Monitoring and desktop alerts continue.
 
+## Inspect requests
+
+Select a process and click **Network** to inspect TCP and UDP transfer events. Click a transfer to see local and remote endpoints and the number of bytes sent and received during the sampling interval. One interval may include multiple requests or only part of one request.
+
+To inspect actual HTTP content, click **Requests** in the toolbar.
+
+- **Open HAR** loads a browser or application HTTP archive. In browser developer tools, open Network, reproduce the request, then export a sanitized HAR. Try the [sample archive](examples/sample.har).
+- **Follow HTTP log** reads a growing UTF-8 JSONL file supplied by your app. Write one HAR entry per line and finish each line with a newline. See the [example log](examples/requests.jsonl). This is a separate format from the Trace event export.
+- Click a request to compare sent and received data. Each side supports formatted JSON, UTF-8 text, headers, URL-encoded form fields and hex. Copy copies the selected view. Close the inspector to discard the loaded data.
+
+Windows network events do not expose request bodies. The inspector shows only data present in the selected file, independently of the selected Windows process. It does not intercept HTTPS. Standard secret fields are masked where recognized, but files and copied text may still contain private information. Imported bodies are excluded from Trace event exports.
+
+Limits are 32 MiB per archive, 5,000 requests, 2 MiB per log line and 512 KiB per body. Live logs keep a rolling history. Reopen the file after log rotation.
+
 ## Save history
 
 The app loads up to 120 recent firewall records and retains 2,000 firewall events plus 20,000 other events in memory. Export saves the filtered view under %LOCALAPPDATA%\TraceDesk as JSON Lines. These files can contain sensitive paths, domains, addresses and usernames. They remain local until you move or share them. Click Replay to select a saved JSONL file. Move the slider to inspect activity at a particular event and click Resume to return to live data.
