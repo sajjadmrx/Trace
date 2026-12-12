@@ -1,0 +1,365 @@
+use crate::*;
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use std::net::{Ipv4Addr, Ipv6Addr};
+use windows_sys::Win32::{
+    Foundation::*,
+    Graphics::Gdi::*,
+    NetworkManagement::IpHelper::*,
+    Networking::WinSock::*,
+    System::{Diagnostics::ToolHelp::*, Threading::*},
+    UI::{Shell::*, WindowsAndMessaging::*},
+};
+
+fn processes() -> Result<Processes, u32> {
+    let mut names = Processes::new();
+    unsafe {
+        let h = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if h == INVALID_HANDLE_VALUE {
+            return Err(GetLastError());
+        }
+        let mut p = PROCESSENTRY32W {
+            dwSize: size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        let mut ok = Process32FirstW(h, &mut p);
+        while ok != 0 {
+            if p.th32ProcessID != 0 {
+                let len = p
+                    .szExeFile
+                    .iter()
+                    .position(|&c| c == 0)
+                    .unwrap_or(p.szExeFile.len());
+                names.insert(
+                    p.th32ProcessID,
+                    (
+                        String::from_utf16_lossy(&p.szExeFile[..len]),
+                        p.th32ParentProcessID,
+                    ),
+                );
+            }
+            ok = Process32NextW(h, &mut p);
+        }
+        let err = GetLastError();
+        CloseHandle(h);
+        if err != ERROR_NO_MORE_FILES {
+            return Err(err);
+        }
+    }
+    Ok(names)
+}
+type Socket = (u32, String, String);
+fn sockets() -> Result<HashSet<Socket>, u32> {
+    let mut rows = HashSet::new();
+    for family in [AF_INET, AF_INET6] {
+        let mut size = 16384;
+        loop {
+            let mut buf = vec![0u32; (size as usize).div_ceil(4)];
+            let err = unsafe {
+                GetExtendedTcpTable(
+                    buf.as_mut_ptr().cast(),
+                    &mut size,
+                    0,
+                    family as u32,
+                    TCP_TABLE_OWNER_PID_CONNECTIONS,
+                    0,
+                )
+            };
+            if err == ERROR_INSUFFICIENT_BUFFER {
+                continue;
+            }
+            if err != 0 {
+                return Err(err);
+            }
+            let port = |v: u32| u16::from_be(v as u16);
+            let ip = |v: u32| Ipv4Addr::from(v.to_ne_bytes());
+            for i in 0..buf[0] as usize {
+                // The table starts with a DWORD count followed by DWORD-aligned rows.
+                let (pid, state, local, remote) = unsafe {
+                    if family == AF_INET {
+                        let r = *buf.as_ptr().add(1).cast::<MIB_TCPROW_OWNER_PID>().add(i);
+                        (
+                            r.dwOwningPid,
+                            r.dwState,
+                            format!("{}:{}", ip(r.dwLocalAddr), port(r.dwLocalPort)),
+                            format!("{}:{}", ip(r.dwRemoteAddr), port(r.dwRemotePort)),
+                        )
+                    } else {
+                        let r = *buf.as_ptr().add(1).cast::<MIB_TCP6ROW_OWNER_PID>().add(i);
+                        (
+                            r.dwOwningPid,
+                            r.dwState,
+                            format!(
+                                "[{}]:{}",
+                                Ipv6Addr::from(r.ucLocalAddr),
+                                port(r.dwLocalPort)
+                            ),
+                            format!(
+                                "[{}]:{}",
+                                Ipv6Addr::from(r.ucRemoteAddr),
+                                port(r.dwRemotePort)
+                            ),
+                        )
+                    }
+                };
+                if pid != 0 && state == 5 {
+                    rows.insert((pid, local, remote));
+                }
+            }
+            break;
+        }
+    }
+    Ok(rows)
+}
+pub fn watch(tx: Sender<Msg>) {
+    let mut old = Processes::new();
+    let mut previous = HashSet::new();
+    let mut first = true;
+    loop {
+        let names = match processes() {
+            Ok(n) => n,
+            Err(code) => {
+                let _ = tx.send(Msg::Status(1, format!("Process error {code}")));
+                thread::sleep(Duration::from_secs(1));
+                continue;
+            }
+        };
+        if tx.send(Msg::Snapshot(names.clone())).is_err() {
+            break;
+        }
+        let emit = |e| {
+            let _ = tx.send(Msg::Event(e));
+        };
+        if !old.is_empty() {
+            for (&pid, (name, parent)) in &names {
+                if old.get(&pid) != names.get(&pid) {
+                    let owner = names.get(parent).map(|p| p.0.as_str()).unwrap_or("Unknown");
+                    emit(Entry::new(
+                        "Process",
+                        name,
+                        pid,
+                        "Started",
+                        format!("Parent: {owner} ({parent})"),
+                        "Observed",
+                    ));
+                    if *parent != 0 {
+                        emit(Entry::new(
+                            "Process",
+                            owner,
+                            *parent,
+                            "Child started",
+                            format!("{name} ({pid})"),
+                            "Observed",
+                        ));
+                    }
+                }
+            }
+            for (&pid, (name, _)) in &old {
+                if !names.contains_key(&pid) {
+                    emit(Entry::new(
+                        "Process",
+                        name,
+                        pid,
+                        "Exited",
+                        name.clone(),
+                        "Observed",
+                    ));
+                }
+            }
+        }
+        match sockets() {
+            Ok(current) => {
+                for (new, set, table) in [
+                    (true, current.difference(&previous), &names),
+                    (false, previous.difference(&current), &old),
+                ] {
+                    for (pid, local, remote) in set {
+                        let mut e = Entry::new(
+                            "Network",
+                            table.get(pid).map(|p| p.0.as_str()).unwrap_or("Unknown"),
+                            *pid,
+                            if !new {
+                                "TCP ended"
+                            } else if first {
+                                "TCP active"
+                            } else {
+                                "TCP opened"
+                            },
+                            remote.clone(),
+                            "Observed",
+                        );
+                        e.detail = format!(
+                            "Local endpoint: {local}\nRemote endpoint: {remote}\nSource: Windows TCP table (750 ms sampling)"
+                        );
+                        emit(e);
+                    }
+                }
+                previous = current;
+                first = false;
+                let _ = tx.send(Msg::Status(1, "TCP + processes".into()));
+            }
+            Err(code) => {
+                let _ = tx.send(Msg::Status(1, format!("TCP error {code}")));
+            }
+        }
+        old = names;
+        thread::sleep(Duration::from_millis(750));
+    }
+}
+
+pub fn elevated() -> bool {
+    unsafe { IsUserAnAdmin() != 0 }
+}
+pub struct Tray(NOTIFYICONDATAW);
+fn fill(dst: &mut [u16], s: &str) {
+    dst.fill(0);
+    for (d, v) in dst.iter_mut().zip(s.encode_utf16()) {
+        *d = v
+    }
+    *dst.last_mut().unwrap() = 0;
+}
+impl Tray {
+    pub fn new(cc: &eframe::CreationContext) -> Self {
+        let mut data = NOTIFYICONDATAW {
+            cbSize: size_of::<NOTIFYICONDATAW>() as _,
+            uID: 1,
+            uFlags: NIF_ICON | NIF_TIP,
+            ..Default::default()
+        };
+        if let Ok(h) = cc.window_handle()
+            && let RawWindowHandle::Win32(w) = h.as_raw()
+        {
+            data.hWnd = w.hwnd.get() as _;
+        }
+        fill(&mut data.szTip, "Trace • Firewall monitoring");
+        unsafe {
+            data.hIcon = LoadImageW(
+                windows_sys::Win32::System::LibraryLoader::GetModuleHandleW(std::ptr::null()),
+                1usize as _,
+                IMAGE_ICON,
+                GetSystemMetrics(SM_CXSMICON),
+                GetSystemMetrics(SM_CYSMICON),
+                LR_SHARED,
+            );
+            Shell_NotifyIconW(NIM_ADD, &data);
+        }
+        Self(data)
+    }
+    pub fn alert(&mut self, title: &str, body: &str) -> bool {
+        Self::notify(self.window(), title, body)
+    }
+    pub fn window(&self) -> isize {
+        self.0.hWnd as isize
+    }
+    pub fn notify(hwnd: isize, title: &str, body: &str) -> bool {
+        let d = &mut NOTIFYICONDATAW {
+            cbSize: size_of::<NOTIFYICONDATAW>() as _,
+            uID: 1,
+            hWnd: hwnd as _,
+            ..Default::default()
+        };
+        d.uFlags = NIF_INFO;
+        d.dwInfoFlags = NIIF_INFO;
+        fill(&mut d.szInfoTitle, title);
+        fill(&mut d.szInfo, body);
+        unsafe { Shell_NotifyIconW(NIM_MODIFY, d) != 0 }
+    }
+}
+impl Drop for Tray {
+    fn drop(&mut self) {
+        unsafe {
+            Shell_NotifyIconW(NIM_DELETE, &self.0);
+        }
+    }
+}
+pub fn icon(pid: u32) -> Option<ColorImage> {
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if h.is_null() {
+            return None;
+        }
+        let mut path = [0u16; 1024];
+        let mut len = 1023;
+        let ok = QueryFullProcessImageNameW(h, 0, path.as_mut_ptr(), &mut len);
+        CloseHandle(h);
+        if ok == 0 {
+            return None;
+        }
+        let mut info = SHFILEINFOW::default();
+        if SHGetFileInfoW(
+            path.as_ptr(),
+            0,
+            &mut info,
+            size_of::<SHFILEINFOW>() as _,
+            SHGFI_ICON,
+        ) == 0
+        {
+            return None;
+        }
+        let dc = CreateCompatibleDC(std::ptr::null_mut());
+        let bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as _,
+                biWidth: 32,
+                biHeight: -32,
+                biPlanes: 1,
+                biBitCount: 32,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut bits = std::ptr::null_mut();
+        let bmp = CreateDIBSection(dc, &bmi, DIB_RGB_COLORS, &mut bits, std::ptr::null_mut(), 0);
+        let mut image = None;
+        if !bmp.is_null() {
+            let old = SelectObject(dc, bmp);
+            std::ptr::write_bytes(bits.cast::<u8>(), 0, 4096);
+            DrawIconEx(
+                dc,
+                0,
+                0,
+                info.hIcon,
+                32,
+                32,
+                0,
+                std::ptr::null_mut(),
+                DI_NORMAL,
+            );
+            GdiFlush();
+            let raw = std::slice::from_raw_parts_mut(bits.cast::<u8>(), 4096);
+            for px in raw.chunks_exact_mut(4) {
+                px.swap(0, 2);
+            }
+            if raw.iter().any(|v| *v != 0) {
+                image = Some(ColorImage::from_rgba_premultiplied([32, 32], raw));
+            }
+            SelectObject(dc, old);
+            DeleteObject(bmp);
+        }
+        DeleteDC(dc);
+        DestroyIcon(info.hIcon);
+        image
+    }
+}
+#[test]
+fn live_sources() {
+    let history = firewall::history();
+    println!("Loaded {} events", history.len());
+    assert!(!history.is_empty());
+    assert!(history.iter().all(|e| !e.alert));
+    assert!(processes().unwrap().contains_key(&std::process::id()));
+    assert!(sockets().is_ok());
+}
+
+#[test]
+fn loopback_owner() {
+    use std::net::{TcpListener, TcpStream};
+    let server = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let addr = server.local_addr().unwrap();
+    let client = TcpStream::connect(addr).unwrap();
+    let (_socket, _) = server.accept().unwrap();
+    assert!(sockets().unwrap().contains(&(
+        std::process::id(),
+        client.local_addr().unwrap().to_string(),
+        addr.to_string()
+    )));
+}

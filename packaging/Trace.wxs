@@ -1,0 +1,27 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="Trace" Manufacturer="sajjadmrx" Version="$(var.Version)"
+           UpgradeCode="747FC545-BB62-4FC3-9094-71C9CBA0E198" Scope="perUser">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Trace is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+    <Icon Id="TraceIcon" SourceFile="assets\Trace.ico" />
+    <Property Id="ARPPRODUCTICON" Value="TraceIcon" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/sajjadmrx/Trace" />
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="ProgramsFolder" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="Trace">
+          <Component Id="TraceApp" Guid="F210CC62-0079-40EC-9DF7-A0FDD0C94A89">
+            <File Id="TraceExe" Name="Trace.exe" Source="dist\Trace.exe" />
+            <Shortcut Id="TraceShortcut" Directory="ProgramMenuFolder" Name="Trace"
+                      Target="[#TraceExe]" WorkingDirectory="INSTALLFOLDER" Icon="TraceIcon" />
+            <RegistryValue Root="HKCU" Key="Software\sajjadmrx\Trace" Name="Installed"
+                           Type="integer" Value="1" KeyPath="yes" />
+            <RemoveFolder Id="CleanupTrace" On="uninstall" />
+          </Component>
+        </Directory>
+      </Directory>
+    </StandardDirectory>
+    <Feature Id="Main" Title="Trace" Level="1">
+      <ComponentRef Id="TraceApp" />
+    </Feature>
+  </Package>
+</Wix>
