@@ -1,8 +1,26 @@
 # Trace for Windows
 
+![Trace activity map showing a background process accessing files, registry keys and network destinations](assets/banners/activity.png)
+
+Trace is a Windows desktop monitor written in Rust. Select a process to follow its activity, inspect individual events and replay a saved session. All previews use sample data.
+
+**[Download portable EXE](https://github.com/sajjadmrx/Trace/releases/latest/download/Trace.exe)** · **[Download MSI installer](https://github.com/sajjadmrx/Trace/releases/latest/download/Trace.msi)** · [SHA-256 checksums](https://github.com/sajjadmrx/Trace/releases/latest/download/SHA256SUMS.txt)
+
+The unsigned x64 installer adds a Start menu shortcut for the current Windows account. The portable build runs directly.
+
+<div dir="rtl" lang="fa">
+
+تریس فعالیت برنامه‌های ویندوز را روی نقشه و در گزارش رویدادها نمایش می‌دهد. برای اجرای مستقیم، نسخهٔ EXE و برای نصب، نسخهٔ MSI را دانلود کنید. برای بررسی فایل‌ها، رجیستری و درخواست‌های DNS، برنامه را با دسترسی مدیر اجرا کنید.
+
+</div>
+
+## Get started
+
 Run Trace.exe on 64-bit Windows. It starts in the Firewall view. Leave the app open or minimized for monitoring. Closing it ends capture. It does not install a service or change firewall rules or audit settings.
 
 ## Investigate a change
+
+![Trace firewall alert and a log of rule changes](assets/banners/firewall.png)
 
 - Click Firewall live for the global firewall feed. Select Rules only to focus on rule operations. Clear that checkbox to see profile changes and other firewall events.
 - Click a destination or log row for Windows event text, the record number, and available fields such as ModifyingApplication, ModifyingUser, RuleName, ApplicationPath, protocol and ports. The modifying program can be a system service. ApplicationPath is the target of the rule. Unknown actor means Windows supplied no modifying executable.
@@ -10,6 +28,8 @@ Run Trace.exe on 64-bit Windows. It starts in the Firewall view. Leave the app o
 - This reads the Windows Firewall operational channel. It does not record every packet, the Security audit channel, or third-party firewalls. A recorded change does not establish malicious intent.
 
 ## Explore activity
+
+![Trace network map with example DNS queries, remote addresses and ports](assets/banners/network.png)
 
 - Click All processes or choose a process on the left. The lines show up to five recent distinct destinations. The sparklines count observed events per second for 24 seconds. A moving point illustrates the relationship, not the amount of traffic.
 - Basic mode samples processes and established IPv4/IPv6 TCP sockets every 750 ms. Short-lived activity can be missed. A TCP endpoint alone does not identify a domain or the direction of initiation.
@@ -24,3 +44,9 @@ The app loads up to 120 recent firewall records and retains 2,000 firewall event
 ## Build
 
 Use Rust stable with the Windows x64 MSVC toolchain. Run cargo build --locked --release. The executable is target\release\trace-desk.exe. Run cargo test for unit and live integration tests. The live tests expect readable Windows Firewall history and loopback networking.
+
+## Package and publish
+
+On Windows x64 with PowerShell 7.3+, the .NET 8 SDK and the Rust MSVC toolchain, run `./packaging/build.ps1` followed by `./packaging/verify.ps1`. The build installs WiX locally and writes the EXE, MSI and SHA-256 checksums to `dist/`. Verification extracts the MSI and compares its executable with the portable build.
+
+For a manual GitHub build, open [Build Windows release](https://github.com/sajjadmrx/Trace/actions/workflows/windows.yml), choose **Run workflow** and select **main**. Leave **Publish** unchecked for a downloadable build artifact. To publish a new release, first increment the version in Cargo.toml, update Cargo.lock and commit both files. Select **Publish** to create the corresponding version tag and release. CI skips the test that requires existing firewall history on the host.
