@@ -363,3 +363,41 @@ fn loopback_owner() {
         addr.to_string()
     )));
 }
+pub fn choose_log(hwnd: isize, dir: &std::path::Path) -> Option<std::path::PathBuf> {
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    use windows_sys::Win32::UI::Controls::Dialogs::*;
+    let mut path = vec![0u16; 32768];
+    let initial: Vec<_> = dir.as_os_str().encode_wide().chain([0]).collect();
+    let filter: Vec<_> = "Trace logs (*.jsonl)\0*.jsonl\0\0".encode_utf16().collect();
+    let mut dialog = OPENFILENAMEW {
+        lStructSize: size_of::<OPENFILENAMEW>() as u32,
+        hwndOwner: hwnd as _,
+        lpstrFilter: filter.as_ptr(),
+        lpstrFile: path.as_mut_ptr(),
+        nMaxFile: path.len() as u32,
+        lpstrInitialDir: initial.as_ptr(),
+        Flags: OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR,
+        ..Default::default()
+    };
+    if unsafe { GetOpenFileNameW(&mut dialog) } == 0 {
+        return None;
+    }
+    let len = path.iter().position(|&v| v == 0)?;
+    Some(std::ffi::OsString::from_wide(&path[..len]).into())
+}
+
+pub fn open_folder(dir: &std::path::Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::System::SystemInformation::GetWindowsDirectoryW;
+    let mut root = [0u16; 260];
+    let len = unsafe { GetWindowsDirectoryW(root.as_mut_ptr(), root.len() as u32) } as usize;
+    if len == 0 || len >= root.len() {
+        return Err(std::io::Error::last_os_error());
+    }
+    let windows = std::path::PathBuf::from(std::ffi::OsString::from_wide(&root[..len]));
+    std::fs::create_dir_all(dir)?;
+    std::process::Command::new(windows.join("explorer.exe"))
+        .arg(dir)
+        .spawn()?;
+    Ok(())
+}

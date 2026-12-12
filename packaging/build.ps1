@@ -11,7 +11,10 @@ Copy-Item target/release/trace-desk.exe dist/Trace.exe -Force
 if (!(Test-Path target/wix/wix.exe)) {
     dotnet tool install wix --version 5.0.2 --tool-path target/wix
 }
-& ./target/wix/wix.exe build packaging/Trace.wxs -arch x64 -d "Version=$version" -pdbtype none -o dist/Trace.msi
+if (!(Test-Path .wix/extensions/WixToolset.UI.wixext/5.0.2)) {
+    & ./target/wix/wix.exe extension add WixToolset.UI.wixext/5.0.2
+}
+& ./target/wix/wix.exe build packaging/Trace.wxs -ext WixToolset.UI.wixext/5.0.2 -arch x64 -d "Version=$version" -pdbtype none -o dist/Trace.msi
 $hashes = foreach ($file in 'Trace.exe','Trace.msi') {
     $sha = (Get-FileHash "dist/$file" -Algorithm SHA256).Hash.ToLowerInvariant()
     "$sha  $file"

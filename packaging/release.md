@@ -1,9 +1,9 @@
-Trace monitors Windows processes, network connections and firewall changes.
+**Windows x64 installer and automatic elevation**
 
-* **Trace.exe** runs directly without installation.
-* **Trace.msi** installs Trace for your Windows account and adds a Start menu shortcut.
-* **SHA256SUMS.txt** contains checksums for both downloads.
+* **Trace.msi** installs Trace in Program Files and adds an all-users Start menu shortcut.
+* **Trace.exe** runs directly.
+* SHA256SUMS.txt contains checksums for both unsigned downloads.
 
-Use 64-bit Windows. These builds are unsigned. The standard mode includes firewall monitoring. Run as administrator to request additional DNS, file and registry tracing.
+Both versions request administrator access on launch through Windows UAC. If you installed the 0.1.0 MSI, remove it from Settings → Apps → Installed apps before installing this version. Portable users can simply replace the previous executable after closing Trace.
 
-برای اجرای مستقیم از فایل **Trace.exe** و برای نصب از **Trace.msi** استفاده کنید. برای بررسی رویدادهای فایل، رجیستری و DNS برنامه را با دسترسی مدیر اجرا کنید.
+برای نصب برنامه از فایل **Trace.msi** و برای اجرای مستقیم از **Trace.exe** استفاده کنید. هر دو نسخه هنگام اجرا به‌صورت خودکار دسترسی مدیر را درخواست می‌کنند. اگر نسخهٔ ۰٫۱٫۰ را با فایل MSI نصب کرده‌اید، ابتدا آن را حذف کنید.

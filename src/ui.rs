@@ -283,24 +283,11 @@ impl Desk {
                     }
                     if ui
                         .button("Replay")
-                        .on_hover_text(
-                            "Open latest export, or drop any Trace JSONL file on the window",
-                        )
+                        .on_hover_text("Select a Trace JSONL export")
                         .clicked()
+                        && let Some(path) = native::choose_log(self.tray.window(), &directory())
                     {
-                        let latest = std::fs::read_dir(directory())
-                            .ok()
-                            .into_iter()
-                            .flatten()
-                            .flatten()
-                            .map(|entry| entry.path())
-                            .filter(|p| p.extension().is_some_and(|ext| ext == "jsonl"))
-                            .max();
-                        if let Some(path) = latest {
-                            self.replay_file(&path)
-                        } else {
-                            self.message = "Export events first".into();
-                        }
+                        self.replay_file(&path);
                     }
                     if ui.button("Test alert").clicked() {
                         self.message = if self.tray.alert(
@@ -349,7 +336,7 @@ impl Desk {
  let drops=tracing::DROPPED.load(Relaxed);
  if drops>0{ui.colored_label(RED,format!("{drops} ETW events dropped"));}
  ui.with_layout(Layout::right_to_left(Align::Center),|ui|{
- if ui.small_button("Open exports").clicked(){let _=std::fs::create_dir_all(directory());let _=std::process::Command::new("explorer.exe").arg(directory()).spawn();}
+ if ui.small_button("Open exports").clicked() && let Err(error)=native::open_folder(&directory()){self.message=error.to_string();}
  if !self.message.is_empty() && self.message!="export" && ui.link(&self.message).clicked(){self.message.clear();}
  });
  });

@@ -6,11 +6,13 @@ Trace is a Windows desktop monitor written in Rust. Select a process to follow i
 
 **[Download portable EXE](https://github.com/sajjadmrx/Trace/releases/latest/download/Trace.exe)** · **[Download MSI installer](https://github.com/sajjadmrx/Trace/releases/latest/download/Trace.msi)** · [SHA-256 checksums](https://github.com/sajjadmrx/Trace/releases/latest/download/SHA256SUMS.txt)
 
-The unsigned x64 installer adds a Start menu shortcut for the current Windows account. The portable build runs directly.
+Run **Trace.msi** to install Trace in **C:\Program Files\Trace** and add a Start menu shortcut for all users. If you installed the per-user MSI from version 0.1.0, uninstall it first from Settings → Apps → Installed apps. The portable EXE needs no installation.
+
+**Administrator access is required.** Both builds request elevation automatically. Approve the Windows UAC prompt or provide administrator credentials when prompted. Canceling the prompt cancels launch. These x64 builds are unsigned.
 
 <div dir="rtl" lang="fa">
 
-تریس فعالیت برنامه‌های ویندوز را روی نقشه و در گزارش رویدادها نمایش می‌دهد. برای اجرای مستقیم، نسخهٔ EXE و برای نصب، نسخهٔ MSI را دانلود کنید. برای بررسی فایل‌ها، رجیستری و درخواست‌های DNS، برنامه را با دسترسی مدیر اجرا کنید.
+تریس فعالیت برنامه‌های ویندوز را روی نقشه و در گزارش رویدادها نمایش می‌دهد. برای اجرای مستقیم، نسخهٔ EXE و برای نصب، نسخهٔ MSI را دانلود کنید. هر دو نسخه هنگام اجرا به‌صورت خودکار دسترسی مدیر را درخواست می‌کنند. اگر نسخهٔ ۰٫۱٫۰ را با فایل MSI نصب کرده‌اید، ابتدا آن را حذف کنید.
 
 </div>
 
@@ -32,14 +34,14 @@ Run Trace.exe on 64-bit Windows. It starts in the Firewall view. Leave the app o
 ![Trace network map with example DNS queries, remote addresses and ports](assets/banners/network.png)
 
 - Click All processes or choose a process on the left. The lines show up to five recent distinct destinations. The sparklines count observed events per second for 24 seconds. A moving point illustrates the relationship, not the amount of traffic.
-- Basic mode samples processes and established IPv4/IPv6 TCP sockets every 750 ms. Short-lived activity can be missed. A TCP endpoint alone does not identify a domain or the direction of initiation.
-- Run as administrator to request an ETW session for DNS client results, TCP connect/accept, UDP events and selected-process file and registry operations. Select the process before reproducing the activity. File names can be unresolved or inferred from earlier file events. Provider access and event availability vary. Some events may be lost under load. The same connection can appear in ETW and in a TCP sample.
+- Trace samples processes and established IPv4/IPv6 TCP sockets every 750 ms. Short-lived activity can be missed. A TCP endpoint alone does not identify a domain or the direction of initiation.
+- Trace requests an ETW session for DNS client results, TCP connect/accept, UDP events and selected-process file and registry operations. Select the process before reproducing the activity. File names can be unresolved or inferred from earlier file events. Provider access and event availability vary. Some events may be lost under load. The same connection can appear in ETW and in a TCP sample.
 - DNS answers are independent observations. Apps using private DNS may bypass Windows DNS events. No HTTPS decryption or request body capture. A firewall event without a PID matches by executable name only, including other instances.
 - Selecting a different process resets the event category. Search the log for an app that already exited. Use Pause view to inspect a snapshot. Monitoring and desktop alerts continue.
 
 ## Save history
 
-The app loads up to 120 recent firewall records and retains 2,000 firewall events plus 20,000 other events in memory. Export saves the filtered view under %LOCALAPPDATA%\TraceDesk as JSON Lines. These files can contain sensitive paths, domains, addresses and usernames. They remain local until you move or share them. Replay opens the latest export. Drag an earlier JSONL file onto the window to review it. Move the slider to inspect activity at a particular event and click Resume to return to live data.
+The app loads up to 120 recent firewall records and retains 2,000 firewall events plus 20,000 other events in memory. Export saves the filtered view under %LOCALAPPDATA%\TraceDesk as JSON Lines. These files can contain sensitive paths, domains, addresses and usernames. They remain local until you move or share them. Click Replay to select a saved JSONL file. Move the slider to inspect activity at a particular event and click Resume to return to live data.
 
 ## Build
 
@@ -47,6 +49,6 @@ Use Rust stable with the Windows x64 MSVC toolchain. Run cargo build --locked --
 
 ## Package and publish
 
-On Windows x64 with PowerShell 7.3+, the .NET 8 SDK and the Rust MSVC toolchain, run `./packaging/build.ps1` followed by `./packaging/verify.ps1`. The build installs WiX locally and writes the EXE, MSI and SHA-256 checksums to `dist/`. Verification extracts the MSI and compares its executable with the portable build.
+On Windows x64 with PowerShell 7.3+, the .NET 8 SDK and the Rust MSVC toolchain, run `./packaging/build.ps1` followed by `./packaging/verify.ps1`. The build installs WiX locally and writes the EXE, MSI and SHA-256 checksums to `dist/`. Verification checks the embedded administrator manifest and compares the MSI payload with the portable build. CI also installs and uninstalls the package on a clean Windows runner.
 
 For a manual GitHub build, open [Build Windows release](https://github.com/sajjadmrx/Trace/actions/workflows/windows.yml), choose **Run workflow** and select **main**. Leave **Publish** unchecked for a downloadable build artifact. To publish a new release, first increment the version in Cargo.toml, update Cargo.lock and commit both files. Select **Publish** to create the corresponding version tag and release. CI skips the test that requires existing firewall history on the host.
